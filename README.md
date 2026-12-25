@@ -1,6 +1,6 @@
 # Kimi Code 用量统计与缓存命中补丁
 
-给 Kimi Code 桌面版（Windows）加上 DeepSeek Harness 风格的用量显示，并修复接 magpie 网关（WorkBuddy / DeepSeek 渠道）时"缓存命中"一直显示 0% 的问题。
+给 Kimi Code 桌面版（Windows）加上 DeepSeek Harness 风格的用量显示。
 
 全部是本地 Node.js 脚本：不联网、不收集数据、不装插件、不占后台进程、不花模型 token，自动备份原版，可一键还原。
 
