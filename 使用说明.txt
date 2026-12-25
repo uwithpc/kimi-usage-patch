@@ -1,0 +1,120 @@
+Kimi Code 用量统计与缓存命中补丁 使用说明
+==========================================
+
+仓库/压缩包里有三个文件夹/文件：
+  kimi-usage-asar/   后端补丁：修正"缓存命中"读取（缓存命中不再显示 0%）
+  kimi-usage-ui/     前端补丁：回复底部用量胶囊 + 输入框下方状态条 + 详情弹窗
+  更新日志.txt       全部版本迭代记录
+
+两个补丁都是本地脚本，不联网、不收集任何数据、不装插件、不占后台进程、
+不花模型 token；都会自动备份原版，可一键还原。
+
+
+一、这两个补丁解决什么问题
+--------------------------
+1. kimi-usage-asar（后端补丁）
+   Kimi Code 接 magpie 网关的 WorkBuddy / DeepSeek 渠道时，用量面板里的
+   "缓存命中"总是显示 0%，未缓存输入被算成全部输入。
+   原因是 Kimi Code 解析 usage 时先读顶层 cached_tokens（magpie 返回 0），
+   没有读 prompt_tokens_details.cached_tokens 和 prompt_cache_hit_tokens。
+   本补丁只改 Kimi Code 的这一处 usage 解析函数（等长替换，文件大小不变），
+   让缓存读取被正确读入，缓存命中率就能正常显示。
+
+2. kimi-usage-ui（前端补丁）
+   在界面上显示类似 DeepSeek Harness 的用量统计：
+   - 每条助手回复底部一个小灰字胶囊："⏱ 用量 xx tok · 用时 xx · 命中 xx.xx% · 时间"，
+     点开看"本轮性能与用量概况"（总用时、输出速度、总消耗、输入命中、未缓存输入、
+     缓存读取、输出）。
+   - 输入框正下方常驻状态条：轮/步/速度、总 token/缓存命中、上下文占比，
+     分别点开"会话统计""Token 用量""上下文占用"三个弹窗。
+   - 命中率保留两位小数显示。
+
+
+二、需要什么
+------------
+- Windows 上已安装的 Kimi Code
+- Node.js（命令行里能运行 node 即可；没有的话去 https://nodejs.org 装 LTS 版）
+
+
+三、安装步骤（两个补丁都要装，顺序任意，建议先 asar 再 ui）
+----------------------------------------------------------
+1. 完全退出 Kimi Code（右下角托盘图标也要退出，确保任务管理器里没有 Kimi Code 进程）。
+2. 把压缩包解压到任意目录（例如桌面）。
+3. 先装后端补丁：进入解压后的 kimi-usage-asar 文件夹，打开终端
+   （命令提示符 / PowerShell），运行：
+
+       node apply.mjs
+
+   看到"已打补丁"即成功。
+   脚本会自动查找 Kimi Code 安装目录里的 resources\app.asar（默认 D:\Kimi Code，
+   也会自动找 %LOCALAPPDATA%\Programs\Kimi Code、C:\Program Files\Kimi Code 等）。
+
+4. 再装前端补丁：进入解压后的 kimi-usage-ui 文件夹，运行：
+
+       node apply.mjs
+
+   看到"已打补丁"和"写入后 SHA256"即成功。
+   脚本会自动查找 Kimi Code 的 resources\desktop-dist\boot.js（同样支持多种安装位置）。
+
+5. 两个补丁的原版都会自动备份到
+   %USERPROFILE%\.kimi-code\kimi-usage-ui-backup\（app.asar 和 boot.js 各一份）。
+
+6. 重新启动 Kimi Code，随便发一条消息：
+   - 回复底部应出现用量胶囊，输入框下方应出现状态条；
+   - 点开胶囊/状态条能看到详情；
+   - 缓存命中不再是 0%（例如显示 99.87%）。
+
+
+如果提示"找不到目标文件 / 未找到 app.asar"：说明 Kimi Code 装在非常规位置。
+先找到有 Kimi Code.exe 的那个安装目录，然后设置环境变量再运行（把路径换成你的实际路径）：
+
+   kimi-usage-asar（cmd）：
+       set KIMI_DESKTOP_ASAR=C:\你的路径\Kimi Code\resources\app.asar
+       node apply.mjs
+   kimi-usage-asar（PowerShell）：
+       $env:KIMI_DESKTOP_ASAR='C:\你的路径\Kimi Code\resources\app.asar'
+       node apply.mjs
+
+   kimi-usage-ui（cmd）：
+       set KIMI_DESKTOP_DIST=C:\你的路径\Kimi Code\resources\desktop-dist
+       node apply.mjs
+   kimi-usage-ui（PowerShell）：
+       $env:KIMI_DESKTOP_DIST='C:\你的路径\Kimi Code\resources\desktop-dist'
+       node apply.mjs
+
+如果提示写入失败：通常是 Kimi Code 还在运行占用了文件，退出后再试；
+如果 Kimi Code 装在 C:\Program Files 下，需要以管理员身份打开终端。
+
+
+四、还原
+--------
+分别在两个文件夹里运行：
+
+       node restore.mjs
+
+会从备份还原成原版，SHA256 与原版完全一致。
+如果只想撤销其中一个补丁，只在该补丁的文件夹里运行 restore.mjs 即可。
+
+
+五、Kimi Code 更新后怎么办
+--------------------------
+Kimi Code 自动更新会覆盖 app.asar 和 boot.js，补丁会失效。
+更新后重新在两个文件夹各运行一次 node apply.mjs 即可。
+如果新版改动了代码、脚本提示"未找到可识别的 usage 解析函数"或类似信息，
+说明当前版本暂不兼容，脚本不会做任何修改，等补丁更新后再试。
+
+
+六、其他命令
+------------
+在对应文件夹里运行：
+- node status.mjs      查看当前是原版还是已打补丁
+- node test-patch.mjs  在临时副本上自检（不影响真实文件）
+
+
+七、让 AI 帮你装
+----------------
+把整个压缩包解压后发给朋友，让他对 Kimi Code 或其他 AI 助手说：
+
+   "请阅读这个文件夹里的 给AI的安装说明.md，按步骤帮我安装 Kimi Code 用量与缓存补丁。"
+
+AI 会代他完成检查和执行。

@@ -1,0 +1,126 @@
+Kimi Code 用量统计与缓存命中补丁 更新日志
+==========================================
+项目包含两个独立工具（均不联网、不收集数据、不装插件、不占后台进程）：
+  A. kimi-usage-ui   前端显示补丁：回复底部用量胶囊 + 输入框下方状态条 + 三个详情弹窗
+  B. kimi-usage-asar 后端解析补丁：修正缓存命中读取（WorkBuddy / DeepSeek 渠道缓存命中不再显示 0%）
+
+版本号规则：每个工具单独编号；"分发包"指打给朋友用的压缩包。
+
+
+【第 0 阶段：早期插件方案（已废弃）】
+------------------------------------
+kimi-token-stats 插件 v1.0  —— 2026-12-25
+- 做法：做成 Kimi Code 插件，解析会话日志 wire.jsonl，按轮统计 token，
+  并挂 hook 在每轮结束时自动汇报用量（方案 3）。
+- 实测缺点：自动汇报每轮都要额外消耗模型 token；界面卡片由模型输出，
+  无法常驻在回复底部/输入框下方。
+- 结局：按用户要求彻底卸载并删除（安装目录、managed 目录、配置、
+  技能/工具、后台进程全部清理，已验证无残留）。此后改为下面的前端补丁方案，
+  不再消耗任何模型 token。
+
+
+【A. kimi-usage-ui 前端显示补丁】
+---------------------------------
+v1.0 —— 首次实现，注入 desktop-dist/boot.js
+- 通过拦截 WebSocket 消息和 fetch 响应，收集会话/轮次/单步 usage、耗时、工具用时。
+- 回复底部挂"⏱ 用量 xx tok · 用时 xx · 命中 xx% · 时间"胶囊，点开显示
+  "本轮性能与用量概况"弹窗；输入框下方挂状态条（轮/步/速度、总 token/缓存命中、
+  上下文占比），分别点开"会话统计""Token 用量""上下文占用"弹窗。
+- 已知问题：
+  1) 胶囊挂载到不存在的挂载点（DOM 的 data-turn-id 是消息 ID 不是轮号），界面看不到；
+  2) 弹窗使用了全屏透明遮罩 div.kts-overlay，关闭函数漏删遮罩，
+     导致关闭弹窗后整个软件点击无反应（严重 bug）。
+
+v1.1 —— 修复挂载点（仍在遮罩问题上失败）
+- 胶囊改挂真实存在的助手消息容器 .a-msg；按轮对象多个 id 字段映射 + DOM 顺序兜底。
+- 状态条改为优先插到输入框下方，找不到时右下角固定兜底。
+- 写入 localStorage 诊断信息（kts-diag），便于读取真实 DOM 结构和轮次字段。
+- 全屏遮罩仍在，点击无反应 bug 仍在。
+
+v1.2 —— 紧急撤销
+- 从磁盘完全还原 boot.js 为官方原版（SHA256 与首次备份一致），让软件恢复可用；
+  同时查明点击无反应的确切根因是遮罩元素未被移除。
+
+v2.0 —— 重写注入脚本（彻底修复遮挡 bug）
+- 彻底删除全屏透明遮罩层，弹窗不再覆盖整个屏幕。
+- 关闭方式改为三种：点弹窗右上角 ×、点弹窗外任意位置、再点一次触发它的胶囊/状态条；
+  关闭时同步摘除挂在 document 上的 pointerdown 监听，不残留任何东西。
+- 轮次映射改用 UUID 精确匹配（data-turn-id 中的 UUID 与轮对象字段对应），
+  匹配不到才用 DOM 顺序兜底。
+- 新增防遮挡压力测试：沙箱里连续开关弹窗 20 次，每次关闭后断言页面内卡片/遮罩
+  数量为 0、document 监听器数量为 0、底层按钮点击事件正常触发。
+- 诊断信息新增前端请求路径列表 fetchLog。
+- 首次加入测试脚本 test-patch.mjs（4 组测试全部通过）。
+
+v2.1 —— 状态条位置调整
+- 确认输入框真实结构是 .composer > .composer-card；状态条不再用右下角 fixed 兜底，
+  改为插到 .composer-card 正下方（输入框正下方居中）。
+- 每次扫描都会检查状态条是否仍紧跟输入框卡片，被界面重排后自动重新插回；
+  插入时清理 position/bottom/right/zIndex/background/borderRadius 内联样式。
+- 测试断言同步更新（PASS 2 增加状态条挂载位置断言）。
+
+v2.2 —— 本次更新（命中率显示更精确）
+- 命中率百分比从整数四舍五入（Math.round）改为保留两位小数（toFixed(2)），
+  例：实际 99.87% 不再被显示成 100%。
+- 生效范围：回复底部胶囊（"命中 99.87%"）、输入框下方状态条（"缓存命中 99.87%"）、
+  单轮弹窗（"输入  命中 99.87%"）、Token 用量弹窗（"缓存命中 99.87%"）。
+- 测试断言更新为两位小数期望值（命中 90.91%、缓存命中 89.08%）。
+- 路径探测通用化：desktop-dist 目录自动探测（环境变量 KIMI_DESKTOP_DIST →
+  D:/Kimi Code → C/D/E/F 盘 Kimi Code 与 Program Files\Kimi Code →
+  %LOCALAPPDATA%\Programs\Kimi Code），备份目录改为当前用户目录
+  %USERPROFILE%\.kimi-code\kimi-usage-ui-backup（不再写死本机用户名）；
+  测试脚本也改为自动探测路径，朋友电脑上可直接运行。
+
+
+【B. kimi-usage-asar 后端缓存解析补丁】
+---------------------------------------
+背景：Kimi Code 接 magpie 网关的 WorkBuddy / DeepSeek 渠道时，
+usage 解析只认顶层 cached_tokens 和 prompt_tokens_details.cached_tokens，
+不认 DeepSeek 风格的 prompt_cache_hit_tokens；且 magpie 返回顶层 cached_tokens: 0，
+导致缓存读取被读成 0，缓存命中率一直显示 0%（DSH 因自己解析 prompt_cache_hit_tokens 而正常）。
+补丁做法：对 app.asar 内 out/controller-DQDhrkx_.cjs 的 usage 解析函数 x6e
+做等长替换（270 字符 → 270 字符，文件大小/偏移不变），并同步更新该文件的
+integrity hash/blocks。
+
+v1.0 —— 首次打补丁（未生效）
+- 在读取链末尾追加 prompt_cache_hit_tokens 兼容。
+- 问题：magpie 返回顶层 cached_tokens: 0，读取顺序仍先命中 0 提前截断，
+  重启后缓存命中依然 0%。
+- 排查：抓取 magpie 实际响应确认字段结构：
+  prompt_tokens_details.cached_tokens=1024、prompt_cache_hit_tokens=1024、顶层 cached_tokens=0。
+
+v2.0 —— 修正读取顺序（已生效）
+- 读取顺序改为：
+  prompt_tokens_details.cached_tokens ?? prompt_cache_hit_tokens ?? cached_tokens
+- 实测验证：重启后第一条 usage 记录 inputOther=341, inputCacheRead=301184, output=438，
+  与 magpie 网关日志同段请求 in=341, cache_read=301184, out=438 完全一致，
+  缓存命中率约 99.9%（此前一直是 0%）。
+- 附带修复：asar header 解析补上 4 字节对齐 padding（base = 16 + headerSize + padding），
+  避免读取错位。
+- 测试覆盖 5 种 usage 语义：magpie 实测 / WorkBuddy / OpenAI 标准 / Moonshot / null。
+
+v2.1 —— 分发版通用化
+- asar 路径自动探测（环境变量 KIMI_DESKTOP_ASAR → D:/Kimi Code → C/D/E/F 盘 →
+  %LOCALAPPDATA%\Programs\Kimi Code → ~/AppData/Local/Programs/Kimi Code）。
+- 原版备份路径改为当前用户目录 %USERPROFILE%\.kimi-code\kimi-usage-ui-backup\app.asar。
+- 新增 使用说明.txt 与 给AI的安装说明.md（让朋友可直接让 AI 代装）。
+- 首次打包 kimi-usage-asar.zip。
+
+
+【分发包】
+----------
+v1.0 —— 仅含 kimi-usage-asar（缓存解析补丁）。
+v2.0 —— 本次更新：
+- 压缩包内同时包含 kimi-usage-asar 和 kimi-usage-ui 两个工具目录，
+  安装后即可同时获得"胶囊/状态条/弹窗"显示和"缓存命中正确解析"。
+- 新增本 更新日志.txt。
+- 使用说明.txt 与 给AI的安装说明.md 更新为两个补丁的完整安装流程。
+- kimi-usage-ui 路径探测通用化（见 v2.2），并同步更新命中率两位小数版本。
+
+
+【当前验证结果】
+----------------
+- kimi-usage-ui：node test-patch.mjs 四组测试全部通过（apply 幂等、原版备份、
+  restore 哈希 100% 还原、统计计算、UUID 映射、20 次弹窗开关防遮挡、三个弹窗内容）。
+- kimi-usage-asar：node test-patch.mjs 全部通过（5 种 usage 语义 + 备份/还原/幂等）。
+- 本机补丁状态：两个补丁均为"已打补丁"，原版备份完好（SHA256 可核对）。
