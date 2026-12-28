@@ -217,6 +217,20 @@ try {
   assert.equal(document.body.querySelectorAll('.kts-card').length, 0);
   console.log('PASS 4: 单轮弹窗、会话统计弹窗、Token 用量弹窗内容与关闭行为全部正确');
 
+  // PASS 5: 新一轮 DOM 先出现、usage 数据未到，不能把上一轮数据挂到新容器
+  const t2El = new El('div'); t2El.className = 'a-msg turn-anchor'; t2El.setAttribute('data-turn-id', 'aaaaaaaa-1111-2222-3333-444444444444:0');
+  document.body.appendChild(t2El);
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(t2El.querySelectorAll('.kts-pill').length, 0, '新轮数据未到前不应出现胶囊');
+  assert.equal(document.body.querySelectorAll('.kts-pill').length, 2, '已有轮次的胶囊应保持不变');
+  ws.emit({ session_id: 'session_A', turn_id: 2, step: 1, usage: { input_other: 10, input_cache_read: 20, input_cache_creation: 0, output: 5 } });
+  await new Promise((r) => setTimeout(r, 900));
+  const t2Pills = t2El.querySelectorAll('.kts-pill');
+  assert.equal(t2Pills.length, 1, '新轮数据到达后应出现1个胶囊');
+  assert.ok(t2Pills[0].textContent.includes('用量 35 tok'), '新胶囊应显示新轮用量 35 tok，实际: ' + t2Pills[0].textContent);
+  assert.ok(!t2Pills[0].textContent.includes('230'), '新胶囊不能显示上一轮的 230 tok');
+  console.log('PASS 5: 新一轮开始时不再显示上一轮用量，数据到达后显示新轮正确用量');
+
   console.log('\n全部测试通过。');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -434,8 +434,10 @@
         }
         if (!target && sum.turns.length) {
           var offset = sum.turns.length - containers.length;
-          var idx = offset >= 0 ? offset + j : Math.min(sum.turns.length - 1, Math.max(0, j));
-          if (idx >= 0 && idx < sum.turns.length) { target = sum.turns[idx]; via = 'order'; }
+          if (offset >= 0) {
+            var idx = offset + j;
+            if (idx >= 0 && idx < sum.turns.length) { target = sum.turns[idx]; via = 'order'; }
+          }
         }
         if (!target || (target.totalTok <= 0 && !target.finished)) continue;
         if (via === 'alias') matchedByAlias++; else if (via === 'uuid') matchedByUuid++; else matchedByOrder++;
