@@ -79,6 +79,22 @@ v2.3 —— 修复新一轮开始时显示上一轮用量
 - 测试新增 PASS 5 回归测试：新轮容器先出现、数据未到时断言无胶囊且旧胶囊不变；
   数据到达后断言新胶囊显示新轮用量、不含上一轮数值。
 
+v2.4 —— 适配 Kimi Code 更新 + 通用结构兜底
+- 2026-12-28 Kimi Code 自动更新后，app.asar 的 controller 文件从 controller-DQDhrkx_.cjs
+  改名为 controller-CtrdnJrH.cjs，usage 解析函数从 x6e 改名为 I8e（函数体一致）。
+- patch-lib.mjs：OLD_FN/NEW_FN 更新为新版 I8e 版（仍 270 字符等长），旧版 x6e 保留为
+  LEGACY_OLD_FN/LEGACY_NEW_FN，FN_PAIRS 同时匹配新旧两版。
+- 新增通用结构兜底：函数名/文件名变化时，自动把
+  `X.cached_tokens??Y.prompt_tokens_details?.cached_tokens` 等长换序为
+  `Y.prompt_tokens_details?.cached_tokens??X.cached_tokens`（details 优先），
+  未来小更新直接重跑 apply.mjs 即可自动适配。
+- ensureBackup：Kimi Code 更新后自动把旧备份归档为 app.asar.bak-<哈希前8位>，
+  再新建当前版本的原版备份；restore.mjs 改为优先反向还原补丁，并拒绝用旧备份覆盖新版
+  （避免还原时把软件降级）。
+- test-patch.mjs：改为以当前安装的 app.asar 为准，新增 PASS 5 通用兜底等长/可逆断言。
+- 新增 给AI的适配说明.md：写清更新后如何让 AI 自行适配（定位函数、改 FN_PAIRS、验证、
+  安全边界）；使用说明.txt 与 给AI的安装说明.md 同步更新。
+
 
 【B. kimi-usage-asar 后端缓存解析补丁】
 ---------------------------------------
@@ -125,6 +141,7 @@ v2.0 —— 双工具分发：
 - 使用说明.txt 与 给AI的安装说明.md 更新为两个补丁的完整安装流程。
 - kimi-usage-ui 路径探测通用化（见 v2.2），并同步更新命中率两位小数版本。
 v2.1 —— 随 kimi-usage-ui v2.3 修复同步更新压缩包与 GitHub 仓库。
+v2.2 —— 随 asar v2.4 适配同步更新压缩包与 GitHub 仓库（新增 给AI的适配说明.md）。
 
 
 【当前验证结果】
@@ -132,5 +149,6 @@ v2.1 —— 随 kimi-usage-ui v2.3 修复同步更新压缩包与 GitHub 仓库�
 - kimi-usage-ui：node test-patch.mjs 五组测试全部通过（apply 幂等、原版备份、
   restore 哈希 100% 还原、统计计算、UUID 映射、20 次弹窗开关防遮挡、三个弹窗内容、
   新一轮开始时不会显示上一轮用量）。
-- kimi-usage-asar：node test-patch.mjs 全部通过（5 种 usage 语义 + 备份/还原/幂等）。
+- kimi-usage-asar：node test-patch.mjs 五组测试全部通过（apply 幂等、5 种 usage 语义、
+  restore 哈希 100% 还原、通用结构兜底等长且可逆）。
 - 本机补丁状态：两个补丁均为"已打补丁"，原版备份完好（SHA256 可核对）。

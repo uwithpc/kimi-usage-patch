@@ -84,7 +84,7 @@ node restore.mjs
 
 ## Kimi Code 更新后
 
-Kimi Code 自动更新会覆盖 `app.asar` 和 `boot.js`，补丁会失效。更新后在两个文件夹各重新运行一次 `node apply.mjs` 即可。如果新版改动了代码，`kimi-usage-asar` 会提示"未找到可识别的 usage 解析函数"并拒绝修改，等补丁适配新版后再试。
+Kimi Code 自动更新会覆盖 `app.asar` 和 `boot.js`，补丁会失效。更新后在两个文件夹各重新运行一次 `node apply.mjs` 即可（脚本自带通用结构兜底，多数更新会自动适配）。如果仍提示"未找到可识别的 usage 解析函数"并拒绝修改，请阅读 `给AI的适配说明.md`，让你的 AI 助手按它适配新版。
 
 ## 兼容性与注意事项
 
@@ -103,6 +103,7 @@ Kimi Code 自动更新会覆盖 `app.asar` 和 `boot.js`，补丁会失效。更
 
 - `使用说明.txt` —— 详细安装/还原/常见问题
 - `给AI的安装说明.md` —— 给 AI 助手的安装指引
+- `给AI的适配说明.md` —— Kimi Code 更新后补丁打不上时，让 AI 按它适配新版
 - `更新日志.txt` —— 全部版本迭代记录
 
 ## License

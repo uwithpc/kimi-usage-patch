@@ -13,7 +13,7 @@ if (found.state === 'patched') {
   process.exit(0);
 }
 if (found.state !== 'original') {
-  console.error('未找到可识别的 usage 解析函数（x6e），当前 Kimi Code 版本可能不兼容，未做任何修改。');
+  console.error('未找到可识别的 usage 解析函数，当前 Kimi Code 版本可能不兼容，未做任何修改。');
   process.exit(1);
 }
 const backup = ensureBackup(file);
@@ -27,4 +27,5 @@ try {
 console.log('已打补丁: ' + file);
 console.log('目标文件: ' + res.name);
 console.log('原版备份: ' + backup.file + (backup.created ? '（本次新建）' : '（沿用首次备份）'));
+if (backup.archived) console.log('旧版备份已归档: ' + backup.archived);
 console.log('写入后 SHA256: ' + sha256hex(buf));

@@ -25,8 +25,8 @@
      （把路径换成实际路径）：
      - cmd：`set KIMI_DESKTOP_ASAR=安装目录\resources\app.asar` 然后 `node apply.mjs`
      - PowerShell：`$env:KIMI_DESKTOP_ASAR='安装目录\resources\app.asar'` 然后 `node apply.mjs`
-   - 如果提示"未找到可识别的 usage 解析函数"：说明这个 Kimi Code 版本不兼容，
-     脚本不会修改文件；告诉用户当前版本暂不支持，跳过此补丁。
+   - 如果提示"未找到可识别的 usage 解析函数"：先阅读同目录的 给AI的适配说明.md，
+     按步骤适配新版后重试；适配不了就告诉用户当前版本暂不支持，跳过此补丁。
 4. 安装前端补丁：在 `kimi-usage-ui/` 里运行 `node apply.mjs`。
    - 成功输出包含"已打补丁"和"写入后 SHA256"。
    - 如果提示"找不到目标文件"：让用户找到有 `Kimi Code.exe` 的安装目录，然后设置环境变量再运行：
