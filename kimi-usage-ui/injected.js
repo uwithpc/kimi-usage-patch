@@ -52,6 +52,26 @@
     var rawFrameSample = null;
     var fetchLog = [];
 
+    function domActiveSession() {
+      try {
+        var el = document.querySelector('.se.on[data-session-id]');
+        var v = el && el.getAttribute('data-session-id');
+        return v ? String(v) : null;
+      } catch (e) { return null; }
+    }
+    function syncActiveFromDom() {
+      var d = domActiveSession();
+      if (d && d !== activeSessionId) { activeSessionId = d; return true; }
+      return false;
+    }
+    function noteActiveSession(sid) {
+      if (sid === undefined || sid === null || sid === '') return;
+      sid = String(sid);
+      var d = domActiveSession();
+      if (d && d !== sid) return;
+      if (activeSessionId !== sid) { activeSessionId = sid; scheduleRender(); }
+    }
+
     function getSession(sid) {
       sid = String(sid || 'default');
       if (!sessions[sid]) {
@@ -244,11 +264,11 @@
         if (val.context_tokens !== undefined && val.max_context_tokens) {
           sess.contextTokens = Number(val.context_tokens) || 0;
           sess.contextLimit = Number(val.max_context_tokens) || null;
-          activeSessionId = String(cSid);
+          noteActiveSession(cSid);
         }
         if (isTurnSnapshot && cTid !== undefined && cTid !== null) {
           mergeTurnObj(sess, getTurn(sess, cTid), val);
-          activeSessionId = String(cSid);
+          noteActiveSession(cSid);
           if (!rawFrameSample) { try { rawFrameSample = JSON.stringify({ turn_keys: Object.keys(val), usage: val.usage, s0: val.steps && val.steps[0], prompt_ids: val.prompt_ids || null, itemsLen: val.items ? val.items.length : null, items0: val.items && val.items[0] ? { type: val.items[0].type, keys: Object.keys(val.items[0]).slice(0, 15), item_id: val.items[0].item_id, prompt_ids: val.items[0].prompt_ids } : null }); } catch (e) {} }
         } else if (cTid !== undefined && cTid !== null && hasUsage) {
           var t = getTurn(sess, cTid);
@@ -264,7 +284,7 @@
           }
           var st = toMs(val.started_at ?? val.startedAt);
           if (st) t.startMs = t.startMs ? Math.min(t.startMs, st) : st;
-          activeSessionId = String(cSid);
+          noteActiveSession(cSid);
         }
       }
 
@@ -308,6 +328,12 @@
         return p.then(function (res) {
           try {
             if (url && fetchLog.length < 40 && fetchLog.indexOf(url) === -1) fetchLog.push(url.slice(0, 180));
+            try {
+              if (res && res.ok) {
+                var mSid = url.match(/\/sessions\/([^\/?#:]+)(?:[?#]|$)/);
+                if (mSid && mSid[1]) noteActiveSession(decodeURIComponent(mSid[1]));
+              }
+            } catch (e) {}
             var ct = (res.headers.get('content-type') || '').toLowerCase();
             if (ct.indexOf('json') !== -1 || ct.indexOf('text') !== -1 || ct === '') {
               res.clone().text().then(function (t) { if (t && t.length < 20 * 1024 * 1024) tryParseText(t); }).catch(function () {});
@@ -413,8 +439,26 @@
       });
     }
 
+    function findPill(cont) {
+      for (var i = 0; i < cont.children.length; i++) {
+        var c = cont.children[i];
+        if (c.classList && c.classList.contains('kts-pill')) return c;
+      }
+      return null;
+    }
+
+    function clearPillAndBar() {
+      try {
+        var ps = document.querySelectorAll('.kts-pill');
+        for (var i = 0; i < ps.length; i++) if (ps[i].parentElement) ps[i].remove();
+        var b = document.querySelector('.kts-statusbar');
+        if (b && b.parentElement) b.remove();
+      } catch (e) {}
+    }
+
     function render() {
-      if (!activeSessionId || !sessions[activeSessionId]) return;
+      syncActiveFromDom();
+      if (!activeSessionId || !sessions[activeSessionId]) { clearPillAndBar(); return; }
       var sess = sessions[activeSessionId];
       var sum = computeSummary(activeSessionId);
       var byTurn = Object.create(null);
@@ -451,25 +495,27 @@
         if (t0) { matchedIds[t0.turnId] = true; lastMatchedIdx = j0; }
       }
 
-      // 第二遍：只对尾部未匹配容器（新轮 items 还没到时）按"未匹配轮次"的尾部对齐；
-      // 必须已有至少一个精确匹配才启用，避免整体偏移导致所有胶囊错位。
-      if (lastMatchedIdx >= 0) {
-        var tail = [];
-        for (var j1 = lastMatchedIdx + 1; j1 < containers.length; j1++) {
-          if (targets[j1] && !targets[j1].skip && !targets[j1].target) tail.push(j1);
+      // 第二遍：只对尾部未匹配容器按"turns 尾部连续无 items 的新轮"对齐；
+      // 新轮 items 到达后会走精确匹配，这里只覆盖"items 还没到"的新轮，
+      // 且要求新轮数量与尾部容器数量完全相等，避免任何错位。
+      var tail = [];
+      for (var j1 = lastMatchedIdx + 1; j1 < containers.length; j1++) {
+        if (targets[j1] && !targets[j1].skip && !targets[j1].target) tail.push(j1);
+      }
+      if (tail.length) {
+        var newTurns = [];
+        for (var ti = sum.turns.length - 1; ti >= 0; ti--) {
+          var tr = sum.turns[ti];
+          if (matchedIds[tr.turnId]) break;
+          var trObj = sess.turns[tr.turnId];
+          if (trObj && trObj._itemsSample) break;
+          newTurns.unshift(tr);
         }
-        if (tail.length) {
-          var lastMatchedTurnIdx = -1;
-          for (var ti0 = 0; ti0 < sum.turns.length; ti0++) if (matchedIds[sum.turns[ti0].turnId]) lastMatchedTurnIdx = ti0;
-          var newTurns = [];
-          for (var ti = lastMatchedTurnIdx + 1; ti < sum.turns.length; ti++) if (!matchedIds[sum.turns[ti].turnId]) newTurns.push(sum.turns[ti]);
-          if (newTurns.length >= tail.length) {
-            var startU = newTurns.length - tail.length;
-            for (var t2 = 0; t2 < tail.length; t2++) {
-              var ut2 = newTurns[startU + t2];
-              targets[tail[t2]] = { target: ut2, via: 'order' };
-              matchedIds[ut2.turnId] = true;
-            }
+        if (newTurns.length === tail.length) {
+          for (var t2 = 0; t2 < tail.length; t2++) {
+            var ut2 = newTurns[t2];
+            targets[tail[t2]] = { target: ut2, via: 'order' };
+            matchedIds[ut2.turnId] = true;
           }
         }
       }
@@ -482,13 +528,17 @@
         var mt = targets[j];
         var target = mt ? mt.target : null;
         var via = mt ? mt.via : '';
-        if (!target || (target.totalTok <= 0 && !target.finished)) continue;
+        var existing = findPill(cont);
+        if (!target || (target.totalTok <= 0 && !target.finished)) {
+          if (existing) {
+            var boundTid = existing.getAttribute('data-kts-bound-turn');
+            var boundSess = existing.getAttribute('data-kts-bound-sess');
+            if ((boundSess && boundSess !== activeSessionId) || !boundTid || !byTurn[boundTid]) existing.remove();
+          }
+          continue;
+        }
         if (via === 'alias') matchedByAlias++; else if (via === 'uuid') matchedByUuid++; else matchedByOrder++;
 
-        var existing = null;
-        for (var cIdx = 0; cIdx < cont.children.length; cIdx++) {
-          if (cont.children[cIdx].classList && cont.children[cIdx].classList.contains('kts-pill')) { existing = cont.children[cIdx]; break; }
-        }
         if (!existing) {
           existing = document.createElement('div');
           existing.className = 'kts-pill';
@@ -496,6 +546,7 @@
           cont.appendChild(existing);
         }
         existing.setAttribute('data-kts-bound-turn', target.turnId);
+        existing.setAttribute('data-kts-bound-sess', activeSessionId);
         var label = '⏱ 用量 ' + fmtCompact(target.totalTok) + ' tok · 用时 ' + (target.finished ? fmtDur(target.totalMs) : '进行中') + (target.cachePct !== null ? ' · 命中 ' + target.cachePct + '%' : '') + (target.startMs ? ' · ' + fmtClock(target.startMs) : '');
         if (existing.getAttribute('data-kts-label') !== label) { existing.textContent = label; existing.setAttribute('data-kts-label', label); }
       }
@@ -543,24 +594,22 @@
       bindBarClick(bar);
 
       try {
-        var sampleTurns = [], n = 0, itemsSamples = [], allTurnIds = [];
+        var itemsSamples = [], allTurnIds = [], cnt = 0;
         for (var tk in sess.turns) {
           var tobj = sess.turns[tk];
-          if (tobj.sampleMeta && sampleTurns.length < 3) sampleTurns.push(tobj.sampleMeta);
-          if (tobj._itemsSample && itemsSamples.length < 2) itemsSamples.push({ turn: tobj.turnId, prompt_ids: tobj._promptIds, items: tobj._itemsSample });
+          if (tobj._itemsSample && itemsSamples.length < 2) itemsSamples.push({ turn: tobj.turnId, items: tobj._itemsSample.map(function (x) { return { type: x.type, item_id: x.item_id }; }) });
           allTurnIds.push({ id: tobj.turnId, hasItems: !!tobj._itemsSample });
-          if (++n >= 200) break;
+          if (++cnt >= 300) break;
         }
-        var turnsSummary = allTurnIds.slice(-8);
         var domIds = [];
-        for (var dj = 0; dj < containers.length; dj++) domIds.push({ a: containers[dj].getAttribute('data-turn-id'), cls: String(containers[dj].className).slice(0, 30) });
-        localStorage.setItem('kts-diag', JSON.stringify({
-          sessionId: activeSessionId, rounds: sum.rounds, steps: sum.steps, totalTok: sum.totalTok,
+        for (var dj = 0; dj < containers.length; dj++) domIds.push(String(containers[dj].getAttribute('data-turn-id')));
+        var diagKey = 'kts-diag-' + String(activeSessionId).slice(0, 12);
+        localStorage.setItem(diagKey, JSON.stringify({
+          sessionId: activeSessionId, domActive: domActiveSession(), rounds: sum.rounds, steps: sum.steps, totalTok: sum.totalTok,
           cachePct: sum.cachePct, tps: sum.tps, aMsgCount: amsg.length, containers: containers.length,
-          domSample: domSample, domIds: domIds, matchedByAlias: matchedByAlias, matchedByUuid: matchedByUuid, matchedByOrder: matchedByOrder,
-          sampleTurns: sampleTurns, rawFrameSample: rawFrameSample, fetchLog: fetchLog.slice(-15),
-          itemsSamples: itemsSamples, turnsSummary: turnsSummary,
-          uuidKeys: Object.keys(sess.uuidMap).slice(0, 12), idMapKeys: Object.keys(sess.idMap).slice(0, 12),
+          domIds: domIds, matchedByAlias: matchedByAlias, matchedByUuid: matchedByUuid, matchedByOrder: matchedByOrder,
+          turnsSummary: allTurnIds.slice(-12), itemsSamples: itemsSamples,
+          uuidKeys: Object.keys(sess.uuidMap).slice(0, 10), idMapKeys: Object.keys(sess.idMap).slice(0, 10),
           lastError: window.__ktsLastError || null, at: Date.now(),
         }));
       } catch (e) {}
@@ -618,6 +667,7 @@
       try { if (document.body) { mo.observe(document.body, { childList: true, subtree: true }); render(); } } catch (e) {}
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startObs); else startObs();
+    document.addEventListener('click', function () { setTimeout(scheduleRender, 60); }, true);
     setInterval(scheduleRender, 3000);
   } catch (e) {
     // 补丁失败不影响界面运行

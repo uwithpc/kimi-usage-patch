@@ -83,8 +83,10 @@ try {
   function matchSel(el, sel) {
     if (el.tagName === undefined) return false;
     if (sel === 'textarea') return el.tagName === 'TEXTAREA';
+    if (sel === '.se.on[data-session-id]') return el.classList.contains('se') && el.classList.contains('on') && el.getAttribute('data-session-id') !== null;
     if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
     if (sel === '[data-turn-id]') return el.getAttribute('data-turn-id') !== null;
+    if (sel === '.se.on[data-session-id]') return el.classList.contains('se') && el.classList.contains('on') && el.getAttribute('data-session-id') !== null;
     return false;
   }
   function walk(node, fn) { fn(node); for (const c of node.children || []) walk(c, fn); }
@@ -168,7 +170,9 @@ try {
   assert.equal(composerWrap.children.indexOf(bar), composerWrap.children.indexOf(composerCard) + 1, '状态条应紧跟 .composer-card 之后');
   assert.ok(!bar.style.position, '流式挂载时不应残留 fixed 内联样式');
   assert.ok(!bar.style.bottom && !bar.style.right, '流式挂载时不应残留定位内联样式');
-  const diag = JSON.parse(store['kts-diag']);
+  const diagKey = Object.keys(store).find((k) => k.startsWith('kts-diag-'));
+  assert.ok(diagKey, '应写入按会话保存的诊断');
+  const diag = JSON.parse(store[diagKey]);
   assert.equal(diag.matchedByUuid, 1, 'turn0 应通过 UUID 精确映射: ' + JSON.stringify(diag));
   assert.equal(diag.matchedByOrder, 1, 'turn1 无 uuid 应走顺序兜底');
   console.log('PASS 2: 统计计算正确，UUID 精确映射 + 顺序兜底命中');
@@ -230,6 +234,48 @@ try {
   assert.ok(t2Pills[0].textContent.includes('用量 35 tok'), '新胶囊应显示新轮用量 35 tok，实际: ' + t2Pills[0].textContent);
   assert.ok(!t2Pills[0].textContent.includes('230'), '新胶囊不能显示上一轮的 230 tok');
   console.log('PASS 5: 新一轮开始时不再显示上一轮用量，数据到达后显示新轮正确用量');
+
+  // PASS 6: 切换会话以侧边栏 .se.on[data-session-id] 为准，旧会话胶囊清理、新会话胶囊/状态条正确
+  const rowA = new El('div'); rowA.className = 'se on'; rowA.setAttribute('data-session-id', 'session_A');
+  const rowB = new El('div'); rowB.className = 'se'; rowB.setAttribute('data-session-id', 'session_B');
+  document.body.appendChild(rowA); document.body.appendChild(rowB);
+  ws.emit({
+    session_id: 'session_B',
+    turns: [{
+      id: 'msg_bbb', turn_id: 0, ordinal: 1, turn_number: 1,
+      started_at: '2026-01-02T00:00:00.000Z', ended_at: '2026-01-02T00:00:10.000Z', status: 'ended',
+      usage: { input_other: 100, input_cache_read: 900, input_cache_creation: 0, output: 50 },
+      steps: [{ index: 1, started_at: '2026-01-02T00:00:00.000Z', ended_at: '2026-01-02T00:00:10.000Z', usage: { input_other: 100, input_cache_read: 900, input_cache_creation: 0, output: 50 } }],
+      items: [{ kind: 'tool', id: 'bbbbbbbb-1111-2222-3333-444444444444', started_at: '2026-01-02T00:00:05.000Z', ended_at: '2026-01-02T00:00:08.000Z' }],
+    }],
+  });
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(document.body.querySelectorAll('.kts-pill').length, 3, '后台会话数据不应顶替当前会话');
+  assert.ok(document.querySelector('.kts-statusbar').innerHTML.includes('3.7k tok'), '状态条仍应是当前会话 session_A 的数值');
+
+  rowA.className = 'se'; rowB.className = 'se on';
+  const tB0El = new El('div'); tB0El.className = 'a-msg turn-anchor'; tB0El.setAttribute('data-turn-id', 'bbbbbbbb-1111-2222-3333-444444444444:0');
+  document.body.appendChild(tB0El);
+  for (const fn of docListeners.click || []) fn({});
+  await new Promise((r) => setTimeout(r, 900));
+  const pillsB = document.body.querySelectorAll('.kts-pill');
+  assert.equal(pillsB.length, 1, `切换后只应保留 session_B 的胶囊, 实际 ${pillsB.length}`);
+  assert.equal(tB0El.querySelectorAll('.kts-pill').length, 1, 'session_B 的轮次容器应挂上胶囊');
+  assert.ok(pillsB[0].textContent.includes('1.1k tok') && pillsB[0].textContent.includes('命中 90.00%'), 'session_B 胶囊数值错误: ' + pillsB[0].textContent);
+  assert.ok(document.querySelector('.kts-statusbar').innerHTML.includes('1 轮 1 步') && document.querySelector('.kts-statusbar').innerHTML.includes('1.1k tok'), '状态条应切换为 session_B 的数值');
+  const diagB = JSON.parse(store['kts-diag-' + 'session_B'.slice(0, 12)]);
+  assert.equal(diagB.sessionId, 'session_B', '诊断应记录当前会话');
+  assert.equal(diagB.domActive, 'session_B', '诊断应记录侧边栏当前会话');
+
+  rowA.className = 'se on'; rowB.className = 'se';
+  tB0El.remove();
+  for (const fn of docListeners.click || []) fn({});
+  await new Promise((r) => setTimeout(r, 900));
+  const pillsA2 = document.body.querySelectorAll('.kts-pill');
+  assert.equal(pillsA2.length, 3, `切回 session_A 应恢复3个胶囊, 实际 ${pillsA2.length}`);
+  assert.equal(t0El.querySelectorAll('.kts-pill').length, 1, '切回后 session_A 轮次容器应重新挂上胶囊');
+  assert.ok(document.querySelector('.kts-statusbar').innerHTML.includes('3.7k tok'), '切回后状态条应恢复 session_A 的数值');
+  console.log('PASS 6: 反复切换会话时按侧边栏当前会话渲染，旧胶囊清理、新胶囊与状态条均正确');
 
   console.log('\n全部测试通过。');
 } finally {
