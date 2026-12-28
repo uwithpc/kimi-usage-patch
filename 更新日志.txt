@@ -95,6 +95,20 @@ v2.4 —— 适配 Kimi Code 更新 + 通用结构兜底
 - 新增 给AI的适配说明.md：写清更新后如何让 AI 自行适配（定位函数、改 FN_PAIRS、验证、
   安全边界）；使用说明.txt 与 给AI的安装说明.md 同步更新。
 
+v2.5 —— 修复轮次匹配错位（胶囊显示成别的轮次）
+- 根因：DOM 消息容器的 data-turn-id 实际是 turn.items 里消息的 item_id（uuid:0 格式），
+  不是 turn_id（t_xxxx 格式）。原脚本没有注册 item_id 映射，全部胶囊靠"顺序兜底"
+  （turns.length - containers.length 偏移对齐），轮次数量一变偏移就整体移动一格，
+  导致新一轮显示上一轮、已结束轮次显示成上上轮（所有胶囊一起错位）。
+- 修复：
+  1. mergeTurnObj 把 turn.items 的 item_id 和 prompt_ids 注册进 alias/uuid 映射
+     （实测 alias 精确匹配 4/4，不再依赖顺序兜底）。
+  2. 顺序兜底改为两遍匹配：先精确匹配；只对"最后一个已匹配容器之后"的尾部未匹配容器，
+     从"比最后一个已匹配轮次更新"的新轮里按尾部对齐；新轮数据未到时不绑定（不显示），
+     彻底避免整体偏移和刚发消息时短暂显示上一轮数据。
+- 诊断数据新增 domIds、itemsSamples、turnsSummary、uuidKeys、idMapKeys 等字段。
+- 测试 PASS 5 回归测试：新轮容器先出现不显示旧数据、数据到达后显示新轮用量。
+
 
 【B. kimi-usage-asar 后端缓存解析补丁】
 ---------------------------------------
@@ -142,13 +156,14 @@ v2.0 —— 双工具分发：
 - kimi-usage-ui 路径探测通用化（见 v2.2），并同步更新命中率两位小数版本。
 v2.1 —— 随 kimi-usage-ui v2.3 修复同步更新压缩包与 GitHub 仓库。
 v2.2 —— 随 asar v2.4 适配同步更新压缩包与 GitHub 仓库（新增 给AI的适配说明.md）。
+v2.3 —— 随 kimi-usage-ui v2.5 修复同步更新压缩包与 GitHub 仓库。
 
 
 【当前验证结果】
 ----------------
 - kimi-usage-ui：node test-patch.mjs 五组测试全部通过（apply 幂等、原版备份、
   restore 哈希 100% 还原、统计计算、UUID 映射、20 次弹窗开关防遮挡、三个弹窗内容、
-  新一轮开始时不会显示上一轮用量）。
+  新一轮开始时不会显示上一轮用量；真实会话诊断 item_id 精确匹配 4/4）。
 - kimi-usage-asar：node test-patch.mjs 五组测试全部通过（apply 幂等、5 种 usage 语义、
   restore 哈希 100% 还原、通用结构兜底等长且可逆）。
 - 本机补丁状态：两个补丁均为"已打补丁"，原版备份完好（SHA256 可核对）。

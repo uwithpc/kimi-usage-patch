@@ -102,15 +102,29 @@
           id: o.id ?? null,
         };
       }
+      if (Array.isArray(o.prompt_ids)) {
+        for (var pk = 0; pk < o.prompt_ids.length; pk++) registerAlias(sess, turn, o.prompt_ids[pk]);
+      }
       if (Array.isArray(o.items)) {
+        if (!turn._itemsSample && o.items.length) {
+          turn._itemsSample = o.items.slice(0, 3).map(function (x) {
+            return { type: x && x.type, keys: x ? Object.keys(x).slice(0, 12) : null, item_id: x && x.item_id, prompt_ids: x && x.prompt_ids };
+          });
+          turn._promptIds = o.prompt_ids || null;
+        }
         for (var j = 0; j < o.items.length; j++) {
           var it = o.items[j];
           if (!it || typeof it !== 'object') continue;
+          registerAlias(sess, turn, it.item_id);
+          registerAlias(sess, turn, it.id);
           harvestUuidFromValue(sess, turn, it.id);
           harvestUuidFromValue(sess, turn, it.item_id);
           harvestUuidFromValue(sess, turn, it.uuid);
           harvestUuidFromValue(sess, turn, it.message_id);
           harvestUuidFromValue(sess, turn, it.prompt_id);
+          if (Array.isArray(it.prompt_ids)) {
+            for (var pi = 0; pi < it.prompt_ids.length; pi++) registerAlias(sess, turn, it.prompt_ids[pi]);
+          }
           var kind = it.kind || it.type;
           if (kind === 'tool') {
             var key = it.item_id || it.tool_call_id || it.toolCallId || it.id || ('item_' + j);
@@ -235,7 +249,7 @@
         if (isTurnSnapshot && cTid !== undefined && cTid !== null) {
           mergeTurnObj(sess, getTurn(sess, cTid), val);
           activeSessionId = String(cSid);
-          if (!rawFrameSample) { try { rawFrameSample = JSON.stringify({ turn_keys: Object.keys(val), usage: val.usage, s0: val.steps && val.steps[0] }); } catch (e) {} }
+          if (!rawFrameSample) { try { rawFrameSample = JSON.stringify({ turn_keys: Object.keys(val), usage: val.usage, s0: val.steps && val.steps[0], prompt_ids: val.prompt_ids || null, itemsLen: val.items ? val.items.length : null, items0: val.items && val.items[0] ? { type: val.items[0].type, keys: Object.keys(val.items[0]).slice(0, 15), item_id: val.items[0].item_id, prompt_ids: val.items[0].prompt_ids } : null }); } catch (e) {} }
         } else if (cTid !== undefined && cTid !== null && hasUsage) {
           var t = getTurn(sess, cTid);
           var key = cStep !== undefined && cStep !== null ? String(cStep) : ('u_' + Math.round(val.time || toMs(val.timestamp) || 0));
@@ -411,34 +425,63 @@
       var matchedByAlias = 0, matchedByUuid = 0, matchedByOrder = 0;
       var domSample = [];
 
+      // 第一遍：按 data-turn-id 精确匹配（item_id / prompt_ids 别名 + UUID）
+      var targets = new Array(containers.length);
+      var matchedIds = Object.create(null);
+      var lastMatchedIdx = -1;
+      for (var j0 = 0; j0 < containers.length; j0++) {
+        var cont0 = containers[j0];
+        if (!cont0 || (cont0.classList && (cont0.classList.contains('cn') || cont0.classList.contains('gn')))) { targets[j0] = { skip: true }; continue; }
+        var attr0 = cont0.getAttribute('data-turn-id');
+        var t0 = null, v0 = '';
+        if (attr0 !== null && attr0 !== undefined) {
+          var a0 = String(attr0);
+          var mapped0 = sess.idMap[a0];
+          if (mapped0 !== undefined && byTurn[mapped0]) { t0 = byTurn[mapped0]; v0 = 'alias'; }
+          else if (byTurn[a0]) { t0 = byTurn[a0]; v0 = 'alias'; }
+          if (!t0) {
+            var um0 = a0.match(UUID_RE);
+            if (um0) {
+              var ut0 = sess.uuidMap[um0[0].toLowerCase()];
+              if (ut0 !== undefined && byTurn[ut0]) { t0 = byTurn[ut0]; v0 = 'uuid'; }
+            }
+          }
+        }
+        targets[j0] = { target: t0, via: v0 };
+        if (t0) { matchedIds[t0.turnId] = true; lastMatchedIdx = j0; }
+      }
+
+      // 第二遍：只对尾部未匹配容器（新轮 items 还没到时）按"未匹配轮次"的尾部对齐；
+      // 必须已有至少一个精确匹配才启用，避免整体偏移导致所有胶囊错位。
+      if (lastMatchedIdx >= 0) {
+        var tail = [];
+        for (var j1 = lastMatchedIdx + 1; j1 < containers.length; j1++) {
+          if (targets[j1] && !targets[j1].skip && !targets[j1].target) tail.push(j1);
+        }
+        if (tail.length) {
+          var lastMatchedTurnIdx = -1;
+          for (var ti0 = 0; ti0 < sum.turns.length; ti0++) if (matchedIds[sum.turns[ti0].turnId]) lastMatchedTurnIdx = ti0;
+          var newTurns = [];
+          for (var ti = lastMatchedTurnIdx + 1; ti < sum.turns.length; ti++) if (!matchedIds[sum.turns[ti].turnId]) newTurns.push(sum.turns[ti]);
+          if (newTurns.length >= tail.length) {
+            var startU = newTurns.length - tail.length;
+            for (var t2 = 0; t2 < tail.length; t2++) {
+              var ut2 = newTurns[startU + t2];
+              targets[tail[t2]] = { target: ut2, via: 'order' };
+              matchedIds[ut2.turnId] = true;
+            }
+          }
+        }
+      }
+
       for (var j = 0; j < containers.length; j++) {
         var cont = containers[j];
         if (!cont || (cont.classList && (cont.classList.contains('cn') || cont.classList.contains('gn')))) continue;
         var attr = cont.getAttribute('data-turn-id');
         if (domSample.length < 6) domSample.push({ a: attr, cls: String(cont.className).slice(0, 60) });
-
-        var target = null;
-        var via = '';
-        if (attr !== null && attr !== undefined) {
-          var aStr = String(attr);
-          var mappedTid = sess.idMap[aStr];
-          if (mappedTid !== undefined && byTurn[mappedTid]) { target = byTurn[mappedTid]; via = 'alias'; }
-          else if (byTurn[aStr]) { target = byTurn[aStr]; via = 'alias'; }
-          if (!target) {
-            var um = aStr.match(UUID_RE);
-            if (um) {
-              var ut = sess.uuidMap[um[0].toLowerCase()];
-              if (ut !== undefined && byTurn[ut]) { target = byTurn[ut]; via = 'uuid'; }
-            }
-          }
-        }
-        if (!target && sum.turns.length) {
-          var offset = sum.turns.length - containers.length;
-          if (offset >= 0) {
-            var idx = offset + j;
-            if (idx >= 0 && idx < sum.turns.length) { target = sum.turns[idx]; via = 'order'; }
-          }
-        }
+        var mt = targets[j];
+        var target = mt ? mt.target : null;
+        var via = mt ? mt.via : '';
         if (!target || (target.totalTok <= 0 && !target.finished)) continue;
         if (via === 'alias') matchedByAlias++; else if (via === 'uuid') matchedByUuid++; else matchedByOrder++;
 
@@ -500,13 +543,24 @@
       bindBarClick(bar);
 
       try {
-        var sampleTurns = [], n = 0;
-        for (var tk in sess.turns) { if (sess.turns[tk].sampleMeta) sampleTurns.push(sess.turns[tk].sampleMeta); if (++n >= 3) break; }
+        var sampleTurns = [], n = 0, itemsSamples = [], allTurnIds = [];
+        for (var tk in sess.turns) {
+          var tobj = sess.turns[tk];
+          if (tobj.sampleMeta && sampleTurns.length < 3) sampleTurns.push(tobj.sampleMeta);
+          if (tobj._itemsSample && itemsSamples.length < 2) itemsSamples.push({ turn: tobj.turnId, prompt_ids: tobj._promptIds, items: tobj._itemsSample });
+          allTurnIds.push({ id: tobj.turnId, hasItems: !!tobj._itemsSample });
+          if (++n >= 200) break;
+        }
+        var turnsSummary = allTurnIds.slice(-8);
+        var domIds = [];
+        for (var dj = 0; dj < containers.length; dj++) domIds.push({ a: containers[dj].getAttribute('data-turn-id'), cls: String(containers[dj].className).slice(0, 30) });
         localStorage.setItem('kts-diag', JSON.stringify({
           sessionId: activeSessionId, rounds: sum.rounds, steps: sum.steps, totalTok: sum.totalTok,
           cachePct: sum.cachePct, tps: sum.tps, aMsgCount: amsg.length, containers: containers.length,
-          domSample: domSample, matchedByAlias: matchedByAlias, matchedByUuid: matchedByUuid, matchedByOrder: matchedByOrder,
+          domSample: domSample, domIds: domIds, matchedByAlias: matchedByAlias, matchedByUuid: matchedByUuid, matchedByOrder: matchedByOrder,
           sampleTurns: sampleTurns, rawFrameSample: rawFrameSample, fetchLog: fetchLog.slice(-15),
+          itemsSamples: itemsSamples, turnsSummary: turnsSummary,
+          uuidKeys: Object.keys(sess.uuidMap).slice(0, 12), idMapKeys: Object.keys(sess.idMap).slice(0, 12),
           lastError: window.__ktsLastError || null, at: Date.now(),
         }));
       } catch (e) {}
